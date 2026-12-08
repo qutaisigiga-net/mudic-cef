@@ -52,8 +52,20 @@ input[type=range]{flex:1;accent-color:var(--pink);height:4px}
 .add button{height:42px;padding:0 16px;border:none;border-radius:12px;cursor:pointer;color:#fff;font:inherit;font-weight:800;font-size:.78rem;letter-spacing:.08em;background:linear-gradient(90deg,var(--pink),var(--red));box-shadow:0 8px 24px -8px rgba(255,45,117,.9)}
 .err{min-height:0;font-size:.76rem;color:#ff7a95;margin-top:8px;display:none}
 .err.show{display:block}
+
+/* ბრაუზერში (თამაშს გარეთ) ჩანს ვარდისფერი ფონი და პანელი ცენტრშია */
+body.preview{background:
+ radial-gradient(60% 50% at 20% 10%,rgba(255,45,117,.28),transparent 60%),
+ radial-gradient(50% 50% at 85% 85%,rgba(230,18,61,.25),transparent 60%),#07040a}
+body.preview::before{content:"";position:fixed;inset:0;opacity:.18;pointer-events:none;
+ background-image:linear-gradient(rgba(255,255,255,.14) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.14) 1px,transparent 1px);background-size:56px 56px;
+ -webkit-mask-image:radial-gradient(ellipse at center,#000 20%,transparent 75%);mask-image:radial-gradient(ellipse at center,#000 20%,transparent 75%)}
+body.preview .mp{right:50%;bottom:50%;transform:translate(50%,50%);animation:none;width:380px}
+body.preview .brandp{display:block}
+.brandp{display:none;position:fixed;top:3vh;left:4vw;font-family:'Orbitron',sans-serif;font-weight:800;letter-spacing:.35em;font-size:1.05rem}
 </style></head>
 <body>
+<div class="brandp grad">PARADISE</div>
 <div id="ytwrap"><div id="yt"></div></div>
 
 <div class="mp" id="mp">
@@ -92,26 +104,26 @@ const ICON_PLAY='<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 const ICON_PAUSE='<svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
 $('pp').innerHTML=ICON_PLAY;
 
-let player=null, ready=false, pending=null, vid=null, ui=false, state=-1, errT=null;
+let player=null, ready=false, pending=null, vid=null, ui=false, state=-1, errT=null, srvVol=100, wantPlay=false;
 
 /* ---------- YouTube ---------- */
 const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s);
 window.onYouTubeIframeAPIReady=()=>{
   player=new YT.Player('yt',{width:220,height:220,
     playerVars:{autoplay:1,controls:0,disablekb:1,playsinline:1,rel:0,fs:0,iv_load_policy:3},
-    events:{onReady:()=>{ready=true;setVol();if(pending){load(pending);pending=null}},onStateChange:onState,onError:onErr}});
+    events:{onReady:()=>{ready=true;setVol();if(pending){load(pending.id,pending.off);pending=null}},onStateChange:onState,onError:onErr}});
 };
-function load(id){
-  vid=id;
+function load(id,off){
+  vid=id;wantPlay=true;
   $('thumb').style.backgroundImage='url(https://i.ytimg.com/vi/'+id+'/mqdefault.jpg)';
   $('title').textContent='იტვირთება...';$('author').textContent='';
   $('fill').style.width='0';$('cur').textContent='0:00';$('dur').textContent='0:00';
   render();
-  if(!ready){pending=id;return}
-  player.loadVideoById(id);
+  if(!ready){pending={id:id,off:off};return}
+  player.loadVideoById({videoId:id,startSeconds:off||0});
 }
 function stopAll(){
-  vid=null;pending=null;state=-1;
+  vid=null;pending=null;state=-1;wantPlay=false;
   try{ready&&player.stopVideo()}catch(e){}
   render();
 }
@@ -119,6 +131,7 @@ function onState(e){
   state=e.data;
   $('pp').innerHTML=(state===1)?ICON_PAUSE:ICON_PLAY;
   $('mp').classList.toggle('playing',state===1);
+  if(state===1)setVol();
   if(state===1||state===2){
     try{const d=player.getVideoData();if(d&&d.title){$('title').textContent=d.title;$('author').textContent=d.author||''}}catch(e){}
   }
@@ -159,7 +172,7 @@ function send(c){
   else if(c==='stop')H['music:stop']();
   else if(c==='close'){ui=false;render()}
 }
-function setVol(){try{const v=+$('vol').value;ready&&player.setVolume(v);localStorage.setItem('pm_vol',v)}catch(e){}}
+function setVol(){try{const u=+$('vol').value;try{localStorage.setItem('pm_vol',u)}catch(e){}ready&&player.setVolume(Math.round(srvVol*u/100))}catch(e){}}
 try{const v=localStorage.getItem('pm_vol');if(v!==null)$('vol').value=v}catch(e){}
 
 $('go').onclick=()=>{
@@ -175,15 +188,19 @@ $('vol').oninput=setVol;
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ui)send('close')});
 
 /* ---------- თამაში -> ვები ---------- */
-on('music:play',id=>{if(/^[A-Za-z0-9_-]{11}$/.test(id))load(id)});
-on('music:pause',()=>{try{ready&&player.pauseVideo()}catch(e){}});
-on('music:resume',()=>{try{ready&&player.playVideo()}catch(e){}});
+on('music:play',(id,off)=>{if(/^[A-Za-z0-9_-]{11}$/.test(id))load(id,+off||0)});
+on('music:pause',()=>{wantPlay=false;try{ready&&player.pauseVideo()}catch(e){}});
+on('music:resume',()=>{wantPlay=true;try{ready&&player.playVideo()}catch(e){}});
 on('music:stop',()=>stopAll());
+on('music:vol',v=>{srvVol=Math.max(0,Math.min(100,+v||0));setVol()});
 on('music:ui',v=>{ui=(+v===1);render();if(ui)setTimeout(()=>$('link').focus(),100)});
-on('music:error',m=>showErr(m||'შეცდომა'));
+on('music:error',()=>showErr('არასწორი YouTube ლინკი'));
+
+/* თუ რეკლამის შემდეგ ან სხვა მიზეზით გაჩერდა, თავისით გააგრძელებს */
+setInterval(()=>{if(ready&&vid&&wantPlay&&(state===2||state===5||state===-1)){try{player.playVideo()}catch(e){}}},1500);
 
 /* ბრაუზერში (თამაშს გარეთ) პანელი ტესტისთვის ჩანს */
-if(!inGame)ui=true;
+if(!inGame){ui=true;document.body.classList.add('preview')}
 render();
 setTimeout(()=>emit('music:ready'),400);
 </script></body></html>
